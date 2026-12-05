@@ -261,14 +261,20 @@ theme_state = {
     # 2026-10-19 (第76轮): **静态背景** —— 毛玻璃模式下改用静态底纹(内置/自定义图)代替
     # DWM 实时 Acrylic。默认值 False = 默认走真·实时毛玻璃。
     "frost_static": False,
-    # update 2026-11-01 (第107轮, 浅浅猫): 桌宠「手绘便利贴」悬浮气泡。
-    #   · bubble       = 功能总开关(桌宠右键菜单)
+    # update 2026-11-01 (第107轮, 浅浅猫): 「手绘便利贴」悬浮气泡。
+    # update 2026-12-05 (第111轮, 浅浅猫「悬浮球默认不开 / 桌宠默认开」):
+    #   气泡开关**按形态拆成两份**, 各记各的 ——
+    #   · bubble       = **悬浮球形态**的气泡开关(默认 False = 不开)
+    #   · pet_bubble   = **桌宠形态**的气泡开关(默认 True = 开)
+    #   为什么要拆: 单个共享开关无法表达"球形态默认关、桌宠形态默认开";
+    #   而且拆开之后 _pet_apply() 就能按目标形态自己的键判断该不该 show_bubble,
+    #   "悬浮球→桌宠气泡不出来"那个 bug 才有一个确定的责任点(见 _pet_apply)。
     #   · bubble_pin   = 常驻: 鼠标移开也不收起
-    #   · bubble_manual= 是否已手动拖过尺寸(拖过就不再跟随桌宠缩放)
+    #   · bubble_manual= 是否已手动拖过尺寸(拖过就不再跟随缩放)
     #   · bubble_w/h   = 手动模式下的尺寸(0 = 还没手动调过)
     #   · pet_tip_shown= 首次开启桌宠的引导气泡是否已经看过(只弹一次)
     #   ⚠️ 这些键必须放在 theme_state 里才会随 save_settings() 落盘(第58轮的坑)。
-    "bubble": False, "bubble_pin": False, "bubble_manual": False,
+    "bubble": False, "pet_bubble": True, "bubble_pin": False, "bubble_manual": False,
     "bubble_w": 0, "bubble_h": 0, "pet_tip_shown": False,
     # update 2026-11-01: 气泡位置模式。bubble_follow=True 时用**相对她的偏移**(dx,dy)
     #   跟随移动；跟到屏幕边界会关于她的中心镜像到另一侧。
@@ -277,6 +283,13 @@ theme_state = {
     # update 2026-11-01: 气泡暗色模式（右上角月牙钮 / 右键菜单可切）。
     #   首次加载时若设置里没有这个键，就**跟随应用当前的深/浅色**，之后独立记忆。
     "bubble_dark": False,
+    # update 2026-12-05 (第112轮, 浅浅猫「气泡随机显示像素图案或小对话」):
+    #   彩蛋 = 气泡除了用量卡之外, 偶尔换一张 **像素小画** 或 **一句小话**。
+    #   · bubble_egg       = 总开关(默认开)。右上第 4 颗爱心钮 = 手动来一张。
+    #   · bubble_egg_every = 自动轮播间隔(毫秒), 她的口径是「每 10 分钟」
+    #   · bubble_egg_dwell = 每张停留多久(毫秒), 她的口径是「停 15 秒」→ 到点自己回用量。
+    #   ⚠️ 同上, 必须落在 theme_state 里才随 save_settings() 持久化。
+    "bubble_egg": True, "bubble_egg_every": 600000, "bubble_egg_dwell": 15000,
 }
 
 # 2026-10-19 (第76轮): 真毛玻璃(DWM Acrylic)是否已挂到窗口上。
@@ -8147,8 +8160,20 @@ def load_settings():
         theme_state["pet_theme"] = _pt
         theme_state["window_size"] = d.get("window_size", "default")
         theme_state["glass_transparency"] = d.get("glass_transparency", "balanced")
-        # update 2026-11-01 (第107轮): 桌宠悬浮气泡的设置（浅浅猫 2026-11-01 定）
-        theme_state["bubble"] = bool(d.get("bubble"))
+        # update 2026-11-01 (第107轮): 悬浮气泡的设置（浅浅猫 2026-11-01 定）
+        # update 2026-12-05 (第111轮, 浅浅猫): 气泡开关拆成"两种形态各一份"。
+        #   旧存档里只有单个 `bubble` 键 → 判定为旧架构, 一次性拆开:
+        #     桌宠 pet_bubble = True (她要的"桌宠默认开")
+        #     悬浮球 bubble   = False(她要的"悬浮球默认不开")
+        #   ⚠️ 迁移标记就用"存档里有没有 pet_bubble 键"本身, 不另立外置标记位 ——
+        #      save_settings() 落的是 theme_state 本体, 外置标记存不住(第58轮踩过)。
+        #      而 pet_bubble 是 theme_state 的默认键, 存一次就自然带上, 于是只迁一次。
+        if "pet_bubble" in d:
+            theme_state["bubble"] = bool(d.get("bubble"))
+            theme_state["pet_bubble"] = bool(d.get("pet_bubble"))
+        else:
+            theme_state["bubble"] = False
+            theme_state["pet_bubble"] = True
         theme_state["bubble_pin"] = bool(d.get("bubble_pin"))
         theme_state["bubble_manual"] = bool(d.get("bubble_manual"))
         try:
@@ -8168,6 +8193,18 @@ def load_settings():
             theme_state["bubble_dy"] = int(d.get("bubble_dy", 0) or 0)
         except Exception:
             theme_state["bubble_dx"] = theme_state["bubble_dy"] = 0
+        # update 2026-12-05 (第112轮): 彩蛋三项。老存档没有这三个键 → 走 theme_state
+        #   里的默认值(开 / 10min / 15s), 不做迁移标记 —— 默认值本身就是她要的口径。
+        if "bubble_egg" in d:
+            theme_state["bubble_egg"] = bool(d.get("bubble_egg"))
+        for _k, _lo, _hi in (("bubble_egg_every", 60000, 24 * 3600 * 1000),
+                             ("bubble_egg_dwell", 3000, 10 * 60 * 1000)):
+            try:
+                _v = int(d.get(_k, theme_state.get(_k)) or 0)
+            except Exception:
+                continue
+            if _v > 0:
+                theme_state[_k] = max(_lo, min(_hi, _v))
     except Exception:
         pass
 
@@ -8409,6 +8446,436 @@ BUBBLE_PTR_HALF = 8.0
 BUBBLE_CORNER_R = 14.0                    # 纸面圆角半径(尖角避让圆角段也要用)
 BUBBLE_GRIP = 15.0                        # 右下角拖拽热区
 BUBBLE_FADE_STEP = 0.13                   # 淡入每帧增量(16ms/帧 → ~125ms 到位; 淡出快 1.8 倍)
+# ============================================================ 气泡彩蛋 (第112轮)
+# update 2026-12-05 (第112轮, 浅浅猫): 气泡除了显示用量, 还会**随机切一张彩蛋**——
+#   「像素小画」和「一句小话」是**两张分开的卡**, 不混排(她明确要求"和对话分开")。
+#   触发: ①点她/摸头 ②每 10 分钟自动轮播一次 ③气泡右上角第 4 颗爱心钮手动来一张。
+#   ⚠️ 鼠标一碰到气泡就立刻切回用量 —— 她想看数字时不该等它自己回去。
+BUBBLE_EGG_EVERY_MS = 10 * 60 * 1000     # 自动轮播间隔
+BUBBLE_EGG_DWELL_MS = 15 * 1000          # 每张停留多久(到点自动回用量)
+BUBBLE_EGG_RECENT = 10                   # 最近这么多条不重复(防疲劳)
+
+# ---- 像素小画 ----------------------------------------------------------
+# 维护方式(加一张图): 往字典里加 16 行字符串, **每行必须正好 16 个字符**。
+#   '.' = 透明   '#' = 主色(深)   '+' = 次色(浅)
+#   回归 test_switch_race.py 会逐张核对行数/列宽, 写歪了会当场红。
+# ⚠️ 刻意用 16×16 而不是 32×32: 小尺寸气泡(170×118)下纸面只有 ~110px 高,
+#   32×32 每格只能 2px, 细节全糊成噪点; 16×16 每格能到 4~5px, 颗粒感才出得来。
+BUBBLE_EGG_ART = {
+    "heart": (
+        "........................",
+        "........................",
+        "......####....####......",
+        ".....######..######.....",
+        "....#######..#######....",
+        "...##+###############...",
+        "..###+################..",
+        "..####+###############..",
+        "..####################..",
+        "..####################..",
+        "..####################..",
+        "...##################...",
+        "...##################...",
+        "....################....",
+        "....################....",
+        ".....##############.....",
+        "......############......",
+        ".......##########.......",
+        "........########........",
+        ".........######.........",
+        "..........####..........",
+        "...........##...........",
+        "........................",
+        "........................",
+    ),
+    "star": (
+        "........................",
+        "........................",
+        "........................",
+        "...........##...........",
+        "..........####..........",
+        "..........####..........",
+        ".........######.........",
+        ".........######.........",
+        "..####################..",
+        "..####################..",
+        "...####+#############...",
+        "....####+###########....",
+        ".....####+#########.....",
+        "......############......",
+        "......############......",
+        ".......##########.......",
+        ".......##########.......",
+        "......#####..#####......",
+        ".....####......####.....",
+        ".....###........###.....",
+        "....###..........###....",
+        "........................",
+        "........................",
+        "........................",
+    ),
+    "moon": (
+        "........................",
+        "........................",
+        ".......######...........",
+        ".....########...........",
+        "....########.....+......",
+        "...########.....+++.....",
+        "...#######.......+......",
+        "..#######...............",
+        "..######................",
+        "..######................",
+        "..######................",
+        "..######................",
+        "..######................",
+        "..#######...............",
+        "..#######...............",
+        "...#######..............",
+        "...########.............",
+        "....########............",
+        ".....########...........",
+        ".......######...........",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+    ),
+    "coffee": (
+        "........................",
+        "........................",
+        "........+......+........",
+        ".......+......+.........",
+        "........+......+........",
+        ".....##############.....",
+        ".....++++++++++++++.....",
+        ".....##############.....",
+        ".....##############.....",
+        ".....##############.....",
+        ".....##############.....",
+        ".....##############.....",
+        ".....##############.....",
+        ".....##############.....",
+        "......############......",
+        "......############......",
+        ".......##########.......",
+        "........########........",
+        "....################....",
+        ".....##############.....",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+    ),
+    "paw": (
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "...++++...++++...++++...",
+        "..++++++.++++++.++++++..",
+        "..++++++.++++++.++++++..",
+        "...++++...++++...++++...",
+        "........########........",
+        "......############......",
+        ".....##############.....",
+        "....################....",
+        "....################....",
+        "....################....",
+        ".....##############.....",
+        "......############......",
+        "........########........",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+    ),
+    "cloud": (
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "..........####..........",
+        ".....###.#######........",
+        "...##############.......",
+        "..##################....",
+        "..####################..",
+        "..####################..",
+        "..####################..",
+        "...##################...",
+        "....################....",
+        "......############......",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+    ),
+    "note": (
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "...............###......",
+        "...............###......",
+        "...............###+++...",
+        "...............###++++..",
+        "...............###..+++.",
+        "...............###...+..",
+        "...............###......",
+        "...............###......",
+        "...............###......",
+        "...............###......",
+        "............#####.......",
+        ".........########.......",
+        "........##########......",
+        "........##########......",
+        "........##########......",
+        ".........########.......",
+        "..........######........",
+        "........................",
+        "........................",
+        "........................",
+    ),
+    "zzz": (
+        "........................",
+        "........................",
+        "..................++++..",
+        "....................++..",
+        "..................++....",
+        "..................++++..",
+        "........................",
+        "...........######.......",
+        "...........######.......",
+        "...............##.......",
+        ".............##.........",
+        "...........##...........",
+        "...........######.......",
+        "...........######.......",
+        "........................",
+        "..########..............",
+        "..########..............",
+        ".......##...............",
+        "......##................",
+        "....##..................",
+        "...##...................",
+        "..##....................",
+        "..########..............",
+        "..########..............",
+    ),
+    "cat": (
+        "........................",
+        "........................",
+        ".....##..........##.....",
+        "....####........####....",
+        "....#####......#####....",
+        "....######....######....",
+        "....#######..#######....",
+        "...##################...",
+        "...##################...",
+        "...##################...",
+        "...##################...",
+        "...####++######++####...",
+        "...####++######++####...",
+        ".++##################++.",
+        "...########++########...",
+        "...########++########...",
+        "...##################...",
+        ".++##################++.",
+        "...##################...",
+        "....################....",
+        ".....##############.....",
+        ".......##########.......",
+        "........................",
+        "........................",
+    ),
+    "disk": (
+        "........................",
+        "........................",
+        "........................",
+        "..####################..",
+        "..##................##..",
+        "..##..############..##..",
+        "..##..############..##..",
+        "..##..############..##..",
+        "..##..############..##..",
+        "..##................##..",
+        "..##................##..",
+        "..##..############..##..",
+        "..##..#++++++++++#..##..",
+        "..##..#++++++++++#..##..",
+        "..##..#++++++++++#..##..",
+        "..##..############..##..",
+        "..##................##..",
+        "..####################..",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+    ),
+    "apple": (
+        "........................",
+        "........................",
+        "...........#####........",
+        "...........####.........",
+        "............###.........",
+        "..........###...........",
+        "..........###...........",
+        ".........########.......",
+        ".......############.....",
+        "......##############....",
+        "....##+#############....",
+        "...##+###############...",
+        "..###+################..",
+        "..####################..",
+        "..####################..",
+        "..####################..",
+        "..####################..",
+        "...##################...",
+        "....################....",
+        ".....##############.....",
+        ".......##########.......",
+        ".........########.......",
+        "........................",
+        "........................",
+    ),
+    "rain": (
+        "........................",
+        "........................",
+        "........................",
+        "..........####..........",
+        "..........####..........",
+        ".........######.........",
+        ".........######.........",
+        "........########........",
+        ".......##########.......",
+        "......############......",
+        "......##+#########......",
+        ".....##+###########.....",
+        ".....#+############.....",
+        ".....##############.....",
+        ".....##############.....",
+        "......############......",
+        "......############......",
+        ".......##########.......",
+        "........########........",
+        "..........####..........",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+    ),
+}
+
+# ---- 每张画自己的配文 --------------------------------------------------
+# update 2026-12-05 (第112轮 v2, 浅浅猫): "文字和图还是搭配起来吧, 不然太单调了"
+#   → **每张画都带一句配文**, 而且配文要和这张画对得上(猫的图只说猫会说的话)。
+#   注意: 左上角**不再写「一句小话」那种标签** —— 她明确说不要那行字。
+BUBBLE_EGG_ART_LINES = {
+    "heart": ("贴一下就好", "今天也喜欢你", "心跳有点快"),
+    "star": ("许个愿吧", "摘一颗给你", "你比它亮"),
+    "moon": ("该睡了", "月亮替你看着", "夜里有我"),
+    "coffee": ("喝一口再改", "第三杯了", "冷了就热热"),
+    "paw": ("踩你一下", "按个手印", "爪爪收好"),
+    "cloud": ("今天云很轻", "飘过去了", "像你的头发"),
+    "note": ("哼首歌吧", "耳机戴好", "这一段循环"),
+    "zzz": ("睡十分钟", "别硬撑了", "梦里见"),
+    "cat": ("喵", "我在看着你", "尾巴翘起来了", "摸摸头"),
+    "disk": ("记得存盘", "又忘了保存", "备份一下"),
+    "apple": ("吃点甜的", "一天一个", "咬一口"),
+    "rain": ("记得带伞", "窗外在滴水", "雨停了再走"),
+}
+
+# ---- 小话库 ------------------------------------------------------------
+# 按"什么时候说"分池; 抽卡时按时段/事件先挑池, 再在池里随机, 并避开最近说过的。
+# 风格约束: 每句 ≤12 字、不喊话、不卖萌过度; **不提企鹅**(她明确说不要企鹅)。
+# ⚠️ 第112轮 v2 起: 日常卡片的配文改走 BUBBLE_EGG_ART_LINES(跟着画走);
+#   这里剩下的是**事件池** —— 摸头("pat")是唯一还在用的, 其余留给以后接事件。
+BUBBLE_EGG_LINES = {
+    "morning": (
+        "早上好浅浅猫",
+        "先喝一杯水再开工",
+        "今天的太阳也很乖",
+        "早安，慢慢醒",
+        "早饭别省",
+    ),
+    "day": (
+        "喝口水吧",
+        "眼睛该歇一会儿了",
+        "坐直一点，腰会谢你",
+        "别一直盯着数字看",
+        "起来走两步",
+        "肩膀放松一下",
+    ),
+    "night": (
+        "三点了，睡吧",
+        "别熬了，明天再弄",
+        "这个点还醒着？",
+        "夜深了，早点休息",
+        "熬夜的账明天会来收",
+    ),
+    "pat": (
+        "唔…被摸了",
+        "再摸就要长毛了",
+        "摸头一次，回血一点",
+        "好乖好乖，是我",
+        "摸够了吗，还要",
+    ),
+    "nodata": (
+        "今天还没有用量",
+        "白纸一张，随便花",
+        "安安静静的一天",
+        "数字还在路上",
+    ),
+    "busy": (
+        "今天用得有点猛",
+        "额度在流泪",
+        "省着点，我看着呢",
+        "这个速度有点上头",
+    ),
+    "any": (
+        "我在这里守着你",
+        "今天也很努力了",
+        "慢慢来，不着急",
+        "有我在，别慌",
+        "记得吃饭",
+        "摸摸自己，辛苦了",
+    ),
+}
+
+
+def _bubble_egg_pick_line(pool_hint=None, avoid=()):
+    """抽一句台词。`pool_hint` 优先; 池子被 avoid 抽空了就往 "any" 退。"""
+    import random as _rnd
+    pools = []
+    if pool_hint and pool_hint in BUBBLE_EGG_LINES:
+        pools.append(pool_hint)
+    pools.append("any")
+    for name in pools:
+        cand = [t for t in BUBBLE_EGG_LINES[name] if t not in avoid]
+        if cand:
+            return _rnd.choice(cand)
+    return ""
+
+
+def _bubble_egg_pool_now(now_struct=None):
+    """按时段挑池: 5-10 点早上, 11-17 白天, 18-4 夜里。"""
+    h = (now_struct or time.localtime()).tm_hour
+    if 5 <= h < 10:
+        return "morning"
+    if 10 <= h < 18:
+        return "day"
+    return "night"
+
 
 
 def _bubble_path(rect, radius, pointer=None):
@@ -8496,6 +8963,19 @@ class PetBubble(QWidget):
         self._hover = None            # "pin" / "follow" / "grip" / "body"
         self._grip0 = None            # (全局起点, 起始 w, h)
         self._geo = {}                # 布局缓存
+        # ---- 彩蛋状态 (第112轮) ----
+        self._mode = "usage"          # "usage" = 用量卡 / "egg" = 彩蛋卡
+        self._egg_kind = "art"        # 彩蛋卡类型: "art" 像素小画 / "line" 一句小话
+        self._egg_name = ""           # 当前图案名(art 卡)
+        self._egg_text = ""           # 当前台词(line 卡)
+        self._egg_recent = []         # 最近用过的 key(最近 BUBBLE_EGG_RECENT 条不重复)
+        self._egg_ts = 0.0            # 当前这张彩蛋是什么时候亮起来的(给 enterEvent 留宽限)
+        self._egg_rot = QTimer(self)  # 自动轮播(每 10 分钟一次)
+        self._egg_rot.setInterval(BUBBLE_EGG_EVERY_MS)
+        self._egg_rot.timeout.connect(self._egg_auto_tick)
+        self._egg_back = QTimer(self)  # 彩蛋停留 15 秒后自己回用量
+        self._egg_back.setSingleShot(True)
+        self._egg_back.timeout.connect(self._egg_back_to_usage)
         self._tm = QTimer(self)
         self._tm.timeout.connect(self._fade_tick)
         self.hide()
@@ -8506,7 +8986,15 @@ class PetBubble(QWidget):
 
         update 2026-11-01 (浅浅猫定稿): 默认尺寸直接取自她亲手拖出来的 196×144
         （当时桌宠 140×174）→ 桌宠变大变小, 气泡按高度等比缩放。
+
+        update 2026-12-05 (第111轮, 浅浅猫: 气泡两种形态都要能用):
+          **悬浮球形态直接返回 1.0**。原因是 54×54 的球会把 k 算成 0.31, 钳到下限
+          0.72 → 字号 14.5*0.72≈10.4px 被 max(11) 兜底, 行高全挤, 看着像坏掉。
+          而且"和她一样高"这个语义对悬浮球不成立 —— 球不是角色。用基准 1.0
+          还有个额外好处: 切换形态时气泡**尺寸不跳变**。
         """
+        if not bool(getattr(self.ball, "pet", True)):
+            return 1.0
         try:
             k = float(self.ball.height()) / BUBBLE_REF_PET_H
         except Exception:
@@ -8634,10 +9122,14 @@ class PetBubble(QWidget):
         pin = QRectF(paper.right() - pad - btn_d, paper.top() + pad - 2.0 * k, btn_d, btn_d)
         fol = QRectF(pin.left(), pin.bottom() + 3.0 * k, btn_d, btn_d)
         drk = QRectF(pin.left(), fol.bottom() + 3.0 * k, btn_d, btn_d)
+        # update 2026-12-05 (第112轮, 浅浅猫): 第 4 颗「彩蛋」钮, 按**同样的间距**接在
+        #   明暗钮下面(她的原话). 竖排四颗实测: 196×144 下从 17.4 到 76.3, 纸底 133, 放得下;
+        #   最小尺寸 170×118 时 16.8→75.3, 纸底 107, 也放得下。
+        egg = QRectF(pin.left(), drk.bottom() + 3.0 * k, btn_d, btn_d)
         geo = {
             "k": k, "ptr": ptr, "paper": paper, "pad": pad,
             "total_h": total_h, "div_h": div_h, "line_h": line_h,
-            "pin": pin, "follow": fol, "dark": drk,
+            "pin": pin, "follow": fol, "dark": drk, "egg": egg,
             "grip": QRectF(paper.right() - BUBBLE_GRIP, paper.bottom() - BUBBLE_GRIP,
                            BUBBLE_GRIP, BUBBLE_GRIP),
             "value_right": fol.left() - 6.0 * k,
@@ -8758,6 +9250,8 @@ class PetBubble(QWidget):
         self.raise_()
         self._fade_dir = 1
         self._tm.start(16)
+        # update 2026-12-05 (第112轮): 气泡一露面就把彩蛋轮播挂上(开着才挂)。
+        self._egg_sync_timer()
         self.update()
 
     def hide_bubble(self, force=False):
@@ -8767,6 +9261,8 @@ class PetBubble(QWidget):
             return
         self._fade_dir = -1
         self._tm.start(16)
+        # update 2026-12-05 (第112轮): 收起就别让轮播空转, 顺带把卡复位成用量。
+        self._egg_sync_timer()
 
     def _fade_tick(self):
         step = BUBBLE_FADE_STEP * (1.0 if self._fade_dir > 0 else -1.8)
@@ -8774,10 +9270,124 @@ class PetBubble(QWidget):
         if self._fade_dir < 0 and self._fade <= 0.0:
             self._tm.stop()
             self.hide()
+            self._egg_sync_timer()      # 真正 hide() 之后再同步一次(此时 isVisible() 已为假)
             return
         if self._fade_dir > 0 and self._fade >= 1.0:
             self._tm.stop()
         self.update()
+
+    # ---------------- 彩蛋 (第112轮) ----------------
+    def _egg_enabled(self):
+        return bool(theme_state.get("bubble_egg"))
+
+    def _egg_dwell_ms(self):
+        """每张停留多久。优先读 settings, 缺省回落到常量。"""
+        try:
+            return max(3000, int(theme_state.get("bubble_egg_dwell")
+                                 or BUBBLE_EGG_DWELL_MS))
+        except Exception:
+            return BUBBLE_EGG_DWELL_MS
+
+    def _egg_every_ms(self):
+        """自动轮播间隔。优先读 settings, 缺省回落到常量。"""
+        try:
+            return max(60000, int(theme_state.get("bubble_egg_every")
+                                  or BUBBLE_EGG_EVERY_MS))
+        except Exception:
+            return BUBBLE_EGG_EVERY_MS
+
+    def _egg_pick(self, pool_hint=None):
+        """抽一张彩蛋卡 = **一张画 + 一句配文**（第112轮 v2 起永远两样都有）。
+
+        update 2026-12-05 (第112轮 v2, 浅浅猫): 上一版是"画卡 / 话卡"二选一, 她看完说
+           "文字和图还是搭配起来吧, 不然太单调了" —— 于是改成**画必定带配文**,
+           配文默认跟着画走(`BUBBLE_EGG_ART_LINES`), 这样猫的图只说猫会说的话。
+
+        `pool_hint`: 事件提示。摸头传 "pat" → 配文优先用摸头池(和画什么无关);
+           None = 用这张画自己的配文。
+        """
+        import random as _rnd
+        names = [n for n in BUBBLE_EGG_ART
+                 if ("art:" + n) not in self._egg_recent] or list(BUBBLE_EGG_ART)
+        name = _rnd.choice(names)
+        # 先按"这张画的专属配文"挑; 摸头时不看画, 直接说摸头的话。
+        if pool_hint == "pat":
+            avoid = set(k[5:] for k in self._egg_recent if k.startswith("line:"))
+            txt = _bubble_egg_pick_line("pat", avoid) or ""
+        else:
+            own = BUBBLE_EGG_ART_LINES.get(name) or ()
+            avoid = set(k[5:] for k in self._egg_recent if k.startswith("line:"))
+            pool = [t for t in own if t not in avoid]
+            txt = _rnd.choice(pool or list(own) or [""])
+        self._egg_kind, self._egg_name, self._egg_text = "art", name, txt
+        key = "art:" + name
+        self._egg_recent.append(key)
+        self._egg_recent.append("line:" + txt)
+        while len(self._egg_recent) > BUBBLE_EGG_RECENT:
+            self._egg_recent.pop(0)
+        return key
+
+    def _egg_mark(self):
+        """记下"这张彩蛋刚亮起来"的时刻, 给 enterEvent 的宽限判断用。"""
+        self._egg_ts = time.time()
+
+    def _egg_show(self, pool_hint=None):
+        """切到彩蛋卡。停留 dwell 毫秒后由 _egg_back 自动回用量。"""
+        if not self._egg_enabled():
+            return False
+        self._egg_pick(pool_hint)
+        self._mode = "egg"
+        self._egg_mark()
+        self._egg_back.start(self._egg_dwell_ms())
+        self.update()
+        return True
+
+    def _egg_back_to_usage(self):
+        """停留到点 / 鼠标碰到气泡 → 立刻回用量卡(她想看数字时不用等)。
+
+        ⚠️ 回用量时要**顺手 refresh_data()** —— 彩蛋期间 `_bubble_tick_data` 是跳过的
+           (见 BallWindow._bubble_tick_data), 不补这一下就会拿 15 秒前的旧快照画。
+        """
+        if self._mode != "egg":
+            return
+        self._mode = "usage"
+        self._egg_back.stop()
+        try:
+            self.refresh_data()
+        except Exception:
+            pass
+        self.update()
+
+    def _egg_auto_tick(self):
+        """每 10 分钟一次: 气泡正显示着且没在彩蛋态 → 随机切一张。
+
+        ⚠️ 光标正停在气泡上时**跳过** —— 她八成正在看数字, 这时弹一张画是打扰。
+        """
+        if not self._egg_enabled() or not self.isVisible() or self._mode == "egg":
+            return
+        try:
+            if self.underMouse():
+                return
+        except Exception:
+            pass
+        self._egg_show()
+
+    def _egg_sync_timer(self):
+        """气泡可见 + 功能开着 → 轮播跑起来; 否则全停(不空转), 并把卡切回用量。"""
+        try:
+            if self.isVisible() and self._egg_enabled():
+                itv = self._egg_every_ms()
+                if self._egg_rot.interval() != itv:
+                    self._egg_rot.setInterval(itv)
+                if not self._egg_rot.isActive():
+                    self._egg_rot.start()
+                return
+        except Exception:
+            pass
+        self._egg_rot.stop()
+        self._egg_back.stop()
+        if self._mode == "egg":
+            self._mode = "usage"
 
     # ---------------- 绘制 ----------------
     def paintEvent(self, ev):
@@ -8800,6 +9410,11 @@ class PetBubble(QWidget):
         ink_d = BUBBLE_DARK_DEEP if dk else BUBBLE_INK_DEEP
         ink_v = BUBBLE_DARK_VIVID if dk else BUBBLE_INK_VIVID
         top = paper.top() + geo["pad"]
+        # update 2026-12-05 (第112轮): 彩蛋卡走独立分支 —— 它不画标题数字/分隔线/来源行,
+        #   只画"图案或台词 + 四颗钮"。原用量那套一行不动, 免得把已经调好的排布改坏。
+        if self._mode == "egg":
+            self._paint_egg(p, geo, ink, a, dk)
+            return
         # ---- 顶部: 今日总用量 ----
         f = QFont("Microsoft YaHei UI")
         f.setPixelSize(max(11, int(round(14.5 * k))))
@@ -8826,10 +9441,11 @@ class PetBubble(QWidget):
         p.drawText(QRectF(geo["left"], top - 3, geo["value_right"] - geo["left"],
                           geo["total_h"]),
                    Qt.AlignRight | Qt.AlignVCenter, fmt_compact(self._total))
-        # ---- 右上两颗圆钮: 🔗 跟随 / 📌 常驻 ----
+        # ---- 右上四颗圆钮: 🔗 跟随 / 📌 常驻 / 🌙 明暗 / 💗 彩蛋 ----
         self._paint_btn(p, geo["follow"], "follow", ink, a)
         self._paint_btn(p, geo["pin"], "pin", ink, a)
         self._paint_btn(p, geo["dark"], "dark", ink, a)
+        self._paint_btn(p, geo["egg"], "egg", ink, a)
         # ---- 分隔虚线 ----
         pen = QPen(ink(ink_v, 205), 1.1, Qt.CustomDashLine, Qt.RoundCap)
         pen.setDashPattern([2.6, 2.6])
@@ -8895,9 +9511,10 @@ class PetBubble(QWidget):
                 p.drawEllipse(QRectF(gr.right() - o, gr.bottom() - o, 2.0, 2.0))
 
     def _paint_btn(self, p, r, kind, ink, a):
-        """右上角小圆钮。跟随画「⇄」、常驻画圆点、暗色画月牙；实心 = 已开启。"""
+        """右上角小圆钮。跟随画「⇄」、常驻画圆点、明暗画太阳/月牙、彩蛋画爱心；实心 = 已开启。"""
         k = (self._geo or {}).get("k", 1.0)
-        key = {"follow": "bubble_follow", "pin": "bubble_pin", "dark": "bubble_dark"}[kind]
+        key = {"follow": "bubble_follow", "pin": "bubble_pin", "dark": "bubble_dark",
+               "egg": "bubble_egg"}[kind]
         on = bool(theme_state.get(key))
         dk = bubble_dark()
         hov = self._hover == kind
@@ -8914,6 +9531,28 @@ class PetBubble(QWidget):
             fg.setAlpha(int(245 * a))
         else:
             fg = ink(BUBBLE_DARK_VIVID if dk else BUBBLE_INK_VIVID, 225)
+        if kind == "egg":
+            # update 2026-12-05 (第112轮, 浅浅猫): 第 4 颗钮画**爱心** —— 点一下就换一张彩蛋。
+            #   几何 = 两个圆(上半的两个瓣) + 一个倒三角(下半), 用 united 合成一个剪影。
+            #   ⚠️ 必须 WindingFill, 否则两个圆重叠的那一小块会被 OddEven 挖成洞。
+            _s = 2.9 * k
+            _hp = QPainterPath()
+            _hp.setFillRule(Qt.WindingFill)
+            _cy = c.y() - _s * 0.35
+            _hp.addEllipse(QRectF(c.x() - _s, _cy - _s * 0.5,
+                                  _s, _s))
+            _hp.addEllipse(QRectF(c.x(), _cy - _s * 0.5,
+                                  _s, _s))
+            _tri = QPainterPath()
+            _tri.moveTo(QPointF(c.x() - _s, _cy))
+            _tri.lineTo(QPointF(c.x() + _s, _cy))
+            _tri.lineTo(QPointF(c.x(), _cy + _s * 1.40))
+            _tri.closeSubpath()
+            _hp = _hp.united(_tri)
+            p.setPen(Qt.NoPen)
+            p.setBrush(fg)
+            p.drawPath(_hp)
+            return
         if kind == "pin":
             if not on:
                 p.setPen(Qt.NoPen)
@@ -8921,6 +9560,36 @@ class PetBubble(QWidget):
                 p.drawEllipse(QRectF(c.x() - 2.2 * k, c.y() - 2.2 * k, 4.4 * k, 4.4 * k))
             return
         if kind == "dark":
+            if not dk:
+                # update 2026-12-05 (第111轮, 浅浅猫): 浅色模式画**太阳**。
+                #   第111轮复审再改: 第一版是"细线光芒 + 小圆盘", 浅浅猫说不好看, 要
+                #   "和 ☀️ 这个表情差不多的形状"。实测 Segoe UI Emoji 的 ☀️ 是
+                #   **实心大圆盘 + 8 个短圆瓣**(像一朵花, 瓣贴着盘、**不是**分离的细线),
+                #   圆盘约占整体直径 73%。所以这里用同一套几何:
+                #     ① 圆盘 r=3.90k, 瓣 r=1.50k, 瓣心距 4.20k → 外径 5.70k
+                #        (按钮内圈可用半径约 5.9k, 留 0.2k 余量, 不会顶到描边)
+                #        这组是并排比对 A/B/C/D/E/F 六组后挑的: 瓣够大(2 倍于第一版)、
+                #        相邻瓣之间仍留 0.5k 左右的缺口, 15px 下才读得出"太阳"而不是"齿轮"或糊成圆。
+                #        (纯按表情实测内盘占比 0.77 反推的那组瓣太弱, 真尺寸几乎看不出瓣, 已否)
+                #     ② 圆盘和 8 个瓣用 QPainterPath 合并成一个剪影, **必须设 WindingFill**
+                #        —— 默认 OddEvenFill 会把重叠区挖成洞(月牙那边是刻意相减, 别混)
+                #   8 个方向硬编码单位向量, 免得为这一处 import math。
+                _dirs = ((1.0, 0.0), (0.7071, 0.7071), (0.0, 1.0), (-0.7071, 0.7071),
+                         (-1.0, 0.0), (-0.7071, -0.7071), (0.0, -1.0), (0.7071, -0.7071))
+                _rr = 3.90 * k            # 圆盘半径
+                _lr = 1.50 * k            # 圆瓣半径
+                _dr = 4.20 * k            # 圆瓣圆心到盘心的距离（外径 5.70k）
+                sun = QPainterPath()
+                sun.setFillRule(Qt.WindingFill)
+                sun.addEllipse(QRectF(c.x() - _rr, c.y() - _rr, 2 * _rr, 2 * _rr))
+                for _ux, _uy in _dirs:
+                    _px = c.x() + _ux * _dr
+                    _py = c.y() + _uy * _dr
+                    sun.addEllipse(QRectF(_px - _lr, _py - _lr, 2 * _lr, 2 * _lr))
+                p.setPen(Qt.NoPen)
+                p.setBrush(fg)
+                p.drawPath(sun)
+                return
             # 月牙 = 大圆减去一个偏移小圆
             rr = 3.5 * k
             outer = QPainterPath()
@@ -8953,15 +9622,105 @@ class PetBubble(QWidget):
         p.drawPath(tri2)
 
     # ---------------- 交互 ----------------
+    def _paint_egg(self, p, geo, ink, a, dk):
+        """彩蛋卡 = **上方一张像素小画 + 下方一句配文**（第112轮 v2）。
+
+        update 2026-12-05 (第112轮 v2, 浅浅猫三条原话):
+          ① "文字和图还是搭配起来吧, 不然太单调了" → 图和配文**每张都有**, 不再二选一;
+          ② "左上角不需要『一句小话』这行字" → **整块标签去掉**,
+             于是纸面上只剩: 右边的四颗圆钮 + 中间一张画 + 底下那句配文;
+          ③ "文字太靠下了, 和我们的虚线边框紧紧贴着" + "图案稍微放小一点,
+             把文字上挪一点" → 配文整体上移, 与缝线之间留出 gap_b 的空白,
+             画框跟着让出这一截, 于是画也自然小了一档(96 → 72px @默认尺寸)。
+        """
+        paper = geo["paper"]
+        k = geo["k"]
+        ink_d = BUBBLE_DARK_DEEP if dk else BUBBLE_INK_DEEP
+        ink_v = BUBBLE_DARK_VIVID if dk else BUBBLE_INK_VIVID
+        ink_c = BUBBLE_DARK_INK if dk else BUBBLE_INK
+        # ⚠️ 缝线虚线是 paint_hand_card() 里**固定内缩 5px** 画的, 不跟着 k 走。
+        #   所以配文底线一律按「5px + gap_b」卡, 不能用 pad*k 去算(会压在虚线上)。
+        #
+        # update 2026-12-05 (第112轮 v4, 浅浅猫): "图案改成居中吧, 这样更协调一点"
+        #   `left`/`value_right` 是给**用量卡的数字列**留的宽, 右边要让出四颗圆钮的地盘,
+        #   所以那一段的中心比纸面中心偏左(实测默认尺寸下差 6.5px) —— 画和配文都跟着偏。
+        #   彩蛋卡一个数字都没有, 一律按**纸面**居中, 四颗钮照样在右边照画不误。
+        cap_h = max(13.0, 16.0 * k)                 # 配文一行(含行末留白)
+        stitch = 5.0                                # 缝线距纸边的固定内缩
+        gap_b = max(6.0, 7.5 * k)                   # 配文底线与缝线之间的空白
+        art_top = paper.top() + max(2.5, 3.0 * k)
+        art_bot = paper.bottom() - stitch - gap_b - cap_h - 2.0
+        art_w = max(20.0, paper.width() - 2.0 * max(3.0, 4.0 * k))
+        art_x = paper.center().x() - art_w / 2.0
+        body = QRectF(art_x, art_top, art_w, max(20.0, art_bot - art_top))
+        self._paint_pixel_art(p, body, ink_d, ink_v, a)
+        # ---- 配文：画正下方，居中一行 ----
+        if self._egg_text:
+            f = QFont("Microsoft YaHei UI")
+            f.setPixelSize(max(11, int(round(15.0 * k))))
+            p.setFont(f)
+            p.setPen(ink(ink_c, 225))
+            p.drawText(QRectF(art_x, art_bot + 2.0, art_w, cap_h),
+                       Qt.AlignHCenter | Qt.AlignVCenter, self._egg_text)
+        # 四颗钮 + 右下拖拽提示（与用量卡完全一致）
+        for kind in ("follow", "pin", "dark", "egg"):
+            self._paint_btn(p, geo[kind], kind, ink, a)
+        if self._hover == "grip" or self._grip:
+            p.setPen(Qt.NoPen)
+            p.setBrush(ink(ink_v, 165))
+            gr = geo["grip"]
+            for i in range(3):
+                o = 4.0 + i * 3.4
+                p.drawEllipse(QRectF(gr.right() - o, gr.bottom() - o, 2.0, 2.0))
+
+    def _paint_pixel_art(self, p, body, col_main, col_accent, a):
+        """画 24×24 像素图。
+
+        ⚠️ 三个必须：**整数格宽** + **关掉抗锯齿** + **fillRect(QRect)**。
+           只要有一处缩放成亚像素，像素画就会糊成一片噪点（这是像素风的死穴）。
+           格宽最小 2px：再小屏幕上就分辨不出单个像素了，不如不画。
+        """
+        rows = BUBBLE_EGG_ART.get(self._egg_name) or ()
+        n = len(rows)
+        if not rows or not n:
+            return
+        cell = max(2, int(min(body.width(), body.height()) // n))
+        gw = cell * n
+        x0 = int(round(body.center().x() - gw / 2.0))
+        y0 = int(round(body.center().y() - gw / 2.0))
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing, False)
+        for r, line in enumerate(rows):
+            yy = y0 + r * cell
+            for c, ch in enumerate(line):
+                if ch == ".":
+                    continue
+                if ch == "#":
+                    col = QColor(col_main.red(), col_main.green(), col_main.blue(),
+                                 int(240 * a))
+                else:
+                    col = QColor(col_accent.red(), col_accent.green(), col_accent.blue(),
+                                 int(215 * a))
+                p.fillRect(QRect(x0 + c * cell, yy, cell, cell), col)
+        p.restore()
+
     def _hit_btn(self, pos):
         geo = self._layout()
-        for kind in ("pin", "follow", "dark"):
+        for kind in ("pin", "follow", "dark", "egg"):
             if geo[kind].contains(pos):
                 return kind
         return None
 
     def enterEvent(self, ev):
         self.ball._bubble_cancel_hide()
+        # update 2026-12-05 (第112轮): 鼠标一碰到气泡就切回用量 ——
+        #   她在工作时要看数字, 不该被一张画挡住等 15 秒。
+        # ⚠️ 但**刚亮起来的那一下不算"碰到"**:
+        #   摸头/自动轮播都可能让气泡正好落在光标底下, 那会瞬间 enterEvent 把彩蛋
+        #   直接吞掉(离屏预览里就复现了: 显示出来的一直是用量卡)。
+        #   给 0.8 秒宽限 —— 短到看不出延迟, 长到能盖住"弹出即命中"这一拍。
+        if time.time() - float(getattr(self, "_egg_ts", 0.0) or 0.0) > 0.8:
+            self._egg_back_to_usage()
         self.update()
 
     def leaveEvent(self, ev):
@@ -8987,6 +9746,19 @@ class PetBubble(QWidget):
             return
         if btn == "dark":
             self.ball.set_bubble_dark(not bubble_dark())
+            self.update()
+            return
+        if btn == "egg":
+            # update 2026-12-05 (第112轮): 爱心钮 = 手动来一张彩蛋。
+            #   已经处于彩蛋态时再点 → 直接换下一张(不先回用量再看, 手感更连贯)。
+            #   ⚠️ 关着的时候点它不该"顺手打开"—— 那是帮她改设置, 不是她要的。
+            #      关掉 = 她不想看彩蛋, 点钮只给一句轻提示(纸卡上那个 OFF 标记)。
+            if not self._egg_enabled():
+                return
+            self._egg_pick()
+            self._mode = "egg"
+            self._egg_mark()
+            self._egg_back.start(self._egg_dwell_ms())
             self.update()
             return
         if geo["grip"].contains(pos):
@@ -9149,6 +9921,10 @@ class BallWindow(QWidget):
             self.pet_frames = self._load_frames()
         self._loaded_pet_theme = self.pet_theme
         self.pet = False
+        # update 2026-12-05 (第111轮): "刚启动还在等首轮数据"的窗口期标记。
+        #   _pet_apply() 里冒气泡要用它决定是**立刻**显示(切换形态)还是**等 1.2s**
+        #   (启动时 _stats_by_src 还是空的, 立刻弹会先亮 "0 / 今日暂无数据")。
+        self._booting = True
         self._last_drawn = -1
         self._state = "idle"
         n_idle = len(self.pet_frames["idle"]) if self.pet_frames else 1
@@ -9240,10 +10016,21 @@ class BallWindow(QWidget):
         # update 2026-11-01 (第107轮): 常驻气泡在启动时显示。
         #   ⚠️ 延后 1.2s: 启动瞬间 `_stats_by_src` 还是空的(扫描是异步的),
         #   立刻弹会先亮一下"0 / 今日暂无数据"再跳成真数字。
-        if self.pet and theme_state.get("bubble") and theme_state.get("bubble_pin"):
+        # update 2026-12-05 (第111轮, 浅浅猫「悬浮球默认不开 / 桌宠默认开」):
+        #   · 桌宠形态启动 → **不在这里显示**: 上面 `_pet_apply(True)` 已按 pet_bubble
+        #     负责冒出气泡(它会看 _booting 自己等过启动窗口), 这里再排一次只会白闪。
+        #   · 悬浮球形态启动 → 默认 bubble=False 本就不显示; 只有她**手动在球形态开过
+        #     又常驻**时才补这一次。
+        if not self.pet and self._bubble_enabled() and theme_state.get("bubble_pin"):
             QTimer.singleShot(1200, self._bubble_show_now)
+        # 启动窗口期结束(1.6s 后 _pet_apply 再冒气泡就是"立刻"了)
+        QTimer.singleShot(1600, self._end_booting)
         # update 2026-10-31 (第106轮, P0-③): 订阅显示器增删/可用区域变化
         self._hook_screens()
+
+    def _end_booting(self):
+        """启动窗口期结束：之后 _pet_apply() 冒气泡就是"立刻", 不再等 1.2s。"""
+        self._booting = False
 
     def _write_status(self):
         """把"我是谁、跑的哪份代码、现在什么状态"写进 ball_status.json。
@@ -9271,10 +10058,22 @@ class BallWindow(QWidget):
                 "state": getattr(self, "_state", "-"),
                 # update 2026-11-01 (第109轮): 气泡状态也落盘 —— 光看"有没有开"不够,
                 #   还得能确证"暗色/常驻/跟随到底生效了没"(免得又靠猜)。
+                # update 2026-12-05 (第111轮): 开关按形态拆成两份, 这里两份原始值和
+                #   "当前形态实际生效值"都写出来, 体检时一眼能分清是没开还是没生效。
                 "bubble": bool(theme_state.get("bubble")),
+                "pet_bubble": bool(theme_state.get("pet_bubble")),
+                "bubble_on": bool(self._bubble_enabled()),
+                "bubble_visible": bool(self._bubble is not None and self._bubble.isVisible()),
                 "bubble_dark": bool(theme_state.get("bubble_dark")),
                 "bubble_pin": bool(theme_state.get("bubble_pin")),
                 "bubble_follow": bool(theme_state.get("bubble_follow")),
+                # update 2026-12-05 (第112轮): 彩蛋状态。体检时能看出
+                #   "轮播有没有挂上 / 现在显示的是用量卡还是彩蛋卡"。
+                "bubble_egg": bool(theme_state.get("bubble_egg")),
+                "bubble_mode": (getattr(self._bubble, "_mode", "usage")
+                                if self._bubble is not None else "-"),
+                "bubble_egg_rot": bool(self._bubble is not None
+                                       and self._bubble._egg_rot.isActive()),
             }
             tmp = ball_status_path() + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
@@ -9469,6 +10268,8 @@ class BallWindow(QWidget):
         i = random.randrange(len(fr)) if fr else 0
         self._idle_t = time.time()
         self._pet_state("click", seq=[i, i, i])
+        # update 2026-12-05 (第112轮): 单击互动也来一张(池子按时段挑, 不指定摸头池)。
+        self._egg_on_interact()
 
     def _pet_sidle(self):
         """特殊待机动作: 随机取一个, 持续 15~60 秒 (不是一闪而过)"""
@@ -9487,6 +10288,8 @@ class BallWindow(QWidget):
         i = random.randrange(len(fr))
         self._idle_t = time.time()
         self._pet_state("pat", seq=[i] * 3)
+        # update 2026-12-05 (第112轮): 摸头 → 气泡蹦一句"摸头池"里的话(或一张小画)。
+        self._egg_on_interact("pat")
 
     def set_pet_theme(self, theme):
         if theme not in PET_THEMES: return
@@ -9524,16 +10327,36 @@ class BallWindow(QWidget):
         else:
             self.resize(54, 54)
             self.setToolTip("Token 统计 — 单击打开面板 / 右键菜单")
-            # update 2026-11-01 (第107轮): 关掉桌宠 → 气泡没有依附对象, 一并收起
-            try:
-                self._bubble.hide_bubble(force=True)
-            except Exception:
-                pass
+            # update 2026-12-05 (第111轮, 浅浅猫): 关掉桌宠**不在这里收气泡** ——
+            #   气泡是否显示统一由下面那段"按目标形态的开关处理"来决定, 免得两处
+            #   各藏一半逻辑(上一版就是在 else 分支留了收气泡, 又在 if 分支没有 show,
+            #   于是"勾着却不显示").
         self._clamp_pos()
         # update 2026-11-01 (第107轮): 尺寸变了 → 气泡按新比例重排 + 重新贴边
         self._bubble_sync()
         if on:
+            # ⚠️ update 2026-12-05 (第111轮, 浅浅猫报的 bug): 悬浮球 → 桌宠时,
+            #   气泡明明勾着却不显示, 必须"先关再开"才出来。
+            #   根因: 这里以前**没有任何 show 动作**, 只调了 _bubble_sync(), 而它开头
+            #   就在"气泡不可见"时 return —— 开关一直是 True, 但没人去 show_bubble()。
+            #   手动关再开能出来, 是因为走了 set_bubble(True) 里的 show 分支;
+            #   启动能出来, 是因为 __init__ 里另有一段 singleShot。
+            #   现在补齐, 且判断依据是**目标形态自己的开关**(pet_bubble):
+            #     · 启动窗口期(_booting) → 延后 1.2s, 等首轮数据, 免得先亮 "0";
+            #     · 运行中切换形态 → 立刻显示, 拖一秒才出反而像卡了。
+            if self._bubble_enabled():
+                QTimer.singleShot(1200 if getattr(self, "_booting", False) else 0,
+                                  self._bubble_show_now)
             QTimer.singleShot(700, self._maybe_show_pet_tip)
+        else:
+            # update 2026-12-05 (第111轮, 浅浅猫「悬浮球默认不开」): 切到悬浮球形态,
+            #   就按**它自己的**开关(bubble, 默认 False)处理 —— 关着就把气泡收起来,
+            #   否则会留在屏上跟"没勾"矛盾; 她若手动在球形态开过, 则是 True, 接着显示。
+            #   ⚠️ 必须走 `_bubble_hide_force()`: 她开着常驻(pin), 普通 hide_bubble
+            #      会被 pin 拦住不收起(第111轮自测发现)。
+            if not self._bubble_enabled() and self._bubble is not None \
+                    and self._bubble.isVisible():
+                QTimer.singleShot(0, self._bubble_hide_force)
         self.update()
 
     def _clamp_pos(self):
@@ -9594,12 +10417,29 @@ class BallWindow(QWidget):
         self.update()
 
     # ============================================================ 悬浮气泡 (第107轮)
+    def _bubble_key(self):
+        """当前形态对应的气泡开关键名。
+
+        update 2026-12-05 (第111轮, 浅浅猫「悬浮球默认不开 / 桌宠默认开」):
+          · 桌宠形态 → `pet_bubble`（默认 True）
+          · 悬浮球形态 → `bubble`（默认 False）
+        两种形态**各记各的**, 所以:
+          ① 悬浮球下开过气泡不会被桌宠的开关覆盖, 反之亦然;
+          ② 切换形态时 `_pet_apply()` 读到的就是**目标形态**的开关, 该显示就显示、
+             该收起就收起, 不会再出现"勾着却不显示"或"没勾却挂着"。
+        """
+        return "pet_bubble" if getattr(self, "pet", False) else "bubble"
+
     def _bubble_enabled(self):
-        return bool(theme_state.get("bubble"))
+        """当前形态的气泡开关（各看各的键, 不再共用一个）。"""
+        return bool(theme_state.get(self._bubble_key()))
 
     def _bubble_start_hover(self):
-        """鼠标停在桌宠上 → 400ms 后弹气泡（常驻时不用等，它本来就开着）。"""
-        if not self.pet or not self._bubble_enabled():
+        """鼠标停在她身上 → 400ms 后弹气泡（常驻时不用等，它本来就开着）。
+
+        update 2026-12-05 (第111轮): 去掉 `not self.pet` —— 悬浮球形态也能悬停出气泡。
+        """
+        if not self._bubble_enabled():
             return
         self._bh_timer.stop()
         if theme_state.get("bubble_pin"):
@@ -9619,7 +10459,8 @@ class BallWindow(QWidget):
     def _bubble_show_now(self):
         self._bv_timer.stop()
         self._bh_timer.stop()
-        if not self.pet or not self._bubble_enabled():
+        # update 2026-12-05 (第111轮): 去掉 `not self.pet` —— 两种形态都能显示
+        if not self._bubble_enabled():
             return
         self._bubble.show_bubble()
         # update 2026-11-01: 弹出时若数据已过期, 立刻触发一次保活扫描;
@@ -9641,6 +10482,10 @@ class BallWindow(QWidget):
         try:
             if self._bubble is None or not self._bubble.isVisible():
                 return
+            # update 2026-12-05 (第112轮): 正显示彩蛋卡时**不用刷用量卡** —— 反正看不见,
+            #   留着 15s 后回用量那一下再刷就行(避免彩蛋期间白跑一次扫描)。
+            if getattr(self._bubble, "_mode", "usage") == "egg":
+                return
             self._bubble.refresh_data()
             self._bubble.update()
             card = getattr(self, "card", None)
@@ -9653,6 +10498,17 @@ class BallWindow(QWidget):
         self._bh_timer.stop()
         self._bubble.hide_bubble()
 
+    def _bubble_hide_force(self):
+        """无条件收起气泡（**忽略常驻**）。
+
+        update 2026-12-05 (第111轮): 切换形态时要用这个, 不能用 `_bubble_hide_now()` ——
+          后者转调 `hide_bubble()` 而 `force=False`, 在常驻(pin)开着时**直接 return**,
+          于是"切到悬浮球形态把气泡收起来"会被静默吞掉(她本来就是 pin=True)。
+        """
+        self._bh_timer.stop()
+        self._bv_timer.stop()
+        self._bubble.hide_bubble(force=True)
+
     def _bubble_sync(self):
         """桌宠移动/缩放后让气泡跟上（只在它可见时才有意义）。"""
         if self._bubble is None:
@@ -9664,11 +10520,13 @@ class BallWindow(QWidget):
 
     def set_bubble(self, on):
         on = bool(on)
-        theme_state["bubble"] = on
+        # update 2026-12-05 (第111轮): 只改**当前形态**的开关 —— 桌宠动 pet_bubble,
+        #   悬浮球动 bubble。这样"在球形态关掉"不会顺手把桌宠的气泡也关了。
+        theme_state[self._bubble_key()] = on
         save_settings()
         if on:
-            if self.pet:
-                self._bubble_show_now()
+            # update 2026-12-05 (第111轮): 不再限定 `if self.pet` —— 悬浮球形态也能开
+            self._bubble_show_now()
         else:
             self._bubble.hide_bubble(force=True)
         self._maybe_show_pet_tip()
@@ -9680,7 +10538,8 @@ class BallWindow(QWidget):
         theme_state["bubble_pin"] = on
         save_settings()
         if on:
-            if self.pet and self._bubble_enabled():
+            # update 2026-12-05 (第111轮): 去掉 `self.pet and` —— 悬浮球形态也能常驻
+            if self._bubble_enabled():
                 self._bubble_show_now()
         else:
             self._bubble.hide_bubble(force=True)
@@ -9721,6 +10580,45 @@ class BallWindow(QWidget):
                 self._bubble_tip.update()
         except Exception:
             pass
+
+    def set_bubble_egg(self, on):
+        """彩蛋总开关(第112轮)。关掉时立刻回用量卡并停掉两个定时器 —— 不空转。
+
+        woken by: 右键菜单「💗 随机彩蛋」/ 未来可能的设置页。
+        """
+        on = bool(on)
+        theme_state["bubble_egg"] = on
+        save_settings()
+        try:
+            if self._bubble is not None:
+                if not on:
+                    self._bubble._egg_back_to_usage()
+                self._bubble._egg_sync_timer()
+                self._bubble.update()
+        except Exception:
+            pass
+
+    def _egg_on_interact(self, pool_hint=None):
+        """互动(摸摸头 / 单击)时, 顺手给气泡换一张彩蛋卡。
+
+        update 2026-12-05 (第112轮, 浅浅猫「互动的时候」): 她先是选了"互动时触发",
+           后来又说"也加上轮播吧" —— 所以**两条路都留**:
+           互动 = 立刻来一张(这里是入口) / 轮播 = 每 10 分钟自己来一张。
+        ⚠️ 气泡没露面时先把气泡请出来: 否则"点了没反应", 她会以为功能坏了。
+        """
+        if self._bubble is None or not self._bubble_enabled():
+            return False
+        try:
+            if not self._bubble._egg_enabled():
+                return False
+            if not self._bubble.isVisible():
+                self._bubble_show_now()          # 含 refresh_data + 保活扫描
+            else:
+                self._bh_timer.stop()            # 正在互动, 别急着收
+                self._bv_timer.stop()
+            return self._bubble._egg_show(pool_hint)
+        except Exception:
+            return False
 
     def bubble_reset_size(self):
         theme_state["bubble_manual"] = False
@@ -10322,7 +11220,7 @@ class BallWindow(QWidget):
         menu.addSeparator()
 
         a_pet = a_head = a_theme_menu = a_rz = None
-        a_bub = a_pin = a_fit = a_home = a_fol = a_drk = None
+        a_bub = a_pin = a_fit = a_home = a_fol = a_drk = a_egg = None
         # 显示条件用「素材目录存在」而非「已加载」: 懒加载后未开启桌宠时
         # pet_frames 为 None, 若按旧条件判断会导致桌宠开关从菜单消失
         _pet_dir = (PET_THEMES.get(self.pet_theme) or {}).get("dir")
@@ -10340,40 +11238,57 @@ class BallWindow(QWidget):
                 a_head = menu.addAction("🤗  摸摸头")
                 # 2026-10-25 (第100轮, 浅浅猫): 桌宠自由缩放入口
                 a_rz = menu.addAction("📐  调整大小…")
-                # update 2026-11-01 (第107轮, 浅浅猫): 悬浮气泡开关 + 常驻 + 恢复默认大小
-                menu.addSeparator()
-                a_bub = menu.addAction("💬  悬浮气泡 (今日用量)")
-                a_bub.setCheckable(True)
-                a_bub.setChecked(bool(theme_state.get("bubble")))
-                if theme_state.get("bubble"):
-                    # update 2026-11-01 (第110轮, 浅浅猫: "其它气泡设置收纳到二级菜单"):
-                    #   气泡一开就在主菜单往下铺 5 行, 把「退出」挤到很下面。现在主菜单只留
-                    #   总开关, 其余全进「⚙️ 气泡设置」子菜单 → 主菜单少 4 行。
-                    #   子菜单内部的顺序 = 常用开关在上, 「恢复…」这类低频动作放分隔线下面。
-                    bub_menu = menu.addMenu("⚙️  气泡设置")
-                    a_pin = bub_menu.addAction("📌  常驻 (移开也显示)")
-                    a_pin.setCheckable(True)
-                    a_pin.setChecked(bool(theme_state.get("bubble_pin")))
-                    a_drk = bub_menu.addAction("🌙  暗色模式")
-                    a_drk.setCheckable(True)
-                    a_drk.setChecked(bubble_dark())
-                    a_fol = bub_menu.addAction("🔗  跟随桌宠移动")
-                    a_fol.setCheckable(True)
-                    a_fol.setChecked(bool(theme_state.get("bubble_follow")))
-                    # 「恢复…」只在真的偏离了自动状态时才出现, 且统一放分隔线下面
-                    _bub_reset = []
-                    if theme_state.get("bubble_follow"):
-                        _bub_reset.append(("🎯  恢复自动摆放", "home"))
-                    if theme_state.get("bubble_manual"):
-                        _bub_reset.append(("↩️  恢复跟随桌宠大小", "fit"))
-                    if _bub_reset:
-                        bub_menu.addSeparator()
-                    for _txt, _key in _bub_reset:
-                        _act = bub_menu.addAction(_txt)
-                        if _key == "home":
-                            a_home = _act
-                        else:
-                            a_fit = _act
+        # ===== 悬浮气泡（update 2026-12-05 第111轮, 浅浅猫）=====
+        #   气泡已经和桌宠形态**解耦**（两种形态都能显示），所以这组菜单项也从
+        #   `if self.pet:` 分支里提了出来 —— 以前它在里面，悬浮球形态下整个入口都看不见。
+        #   ⚠️ 分隔线不能无脑加: 桌宠组末尾已经加过一条(上面 if self.pet 里), 再加会连成两条;
+        #      而"桌宠开着"时那条已存在。所以只在「有桌宠开关项、但桌宠是关的」时补一条
+        #      —— 那种情况下前面那条分隔线在桌宠项**之前**, 气泡会紧贴桌宠项。
+        if a_pet is not None and not self.pet:
+            menu.addSeparator()
+        a_bub = menu.addAction("💬  悬浮气泡 (今日用量)")
+        a_bub.setCheckable(True)
+        # update 2026-12-05 (第111轮): 勾选状态读**当前形态**的开关(桌宠 pet_bubble /
+        #   悬浮球 bubble), 不再共用 theme_state["bubble"] —— 否则悬浮球形态下会把
+        #   桌宠的开关显示出来, 勾了却不亮气泡。
+        a_bub.setChecked(self._bubble_enabled())
+        if self._bubble_enabled():
+            # update 2026-11-01 (第110轮, 浅浅猫: "其它气泡设置收纳到二级菜单"):
+            #   气泡一开就在主菜单往下铺 5 行, 把「退出」挤到很下面。现在主菜单只留
+            #   总开关, 其余全进「⚙️ 气泡设置」子菜单 → 主菜单少 4 行。
+            #   子菜单内部的顺序 = 常用开关在上, 「恢复…」这类低频动作放分隔线下面。
+            bub_menu = menu.addMenu("⚙️  气泡设置")
+            a_pin = bub_menu.addAction("📌  常驻 (移开也显示)")
+            a_pin.setCheckable(True)
+            a_pin.setChecked(bool(theme_state.get("bubble_pin")))
+            a_drk = bub_menu.addAction("🌙  暗色模式")
+            a_drk.setCheckable(True)
+            a_drk.setChecked(bubble_dark())
+            # update 2026-12-05: 文案去掉"桌宠" —— 悬浮球形态下也一样跟随
+            a_fol = bub_menu.addAction("🔗  跟随移动")
+            a_fol.setCheckable(True)
+            a_fol.setChecked(bool(theme_state.get("bubble_follow")))
+            # update 2026-12-05 (第112轮, 浅浅猫「气泡随机显示像素图案或小对话」):
+            #   彩蛋总开关。默认开; 和气泡右上第 4 颗爱心钮是同一个键(bubble_egg)。
+            # update 2026-12-05 (第112轮 v2): 文案跟上 —— 一张画必带一句配文, 不再是二选一。
+            bub_menu.addSeparator()
+            a_egg = bub_menu.addAction("💗  随机彩蛋 (像素小画 + 一句配文)")
+            a_egg.setCheckable(True)
+            a_egg.setChecked(bool(theme_state.get("bubble_egg")))
+            # 「恢复…」只在真的偏离了自动状态时才出现, 且统一放分隔线下面
+            _bub_reset = []
+            if theme_state.get("bubble_follow"):
+                _bub_reset.append(("🎯  恢复自动摆放", "home"))
+            if theme_state.get("bubble_manual"):
+                _bub_reset.append(("↩️  恢复自动尺寸", "fit"))
+            if _bub_reset:
+                bub_menu.addSeparator()
+            for _txt, _key in _bub_reset:
+                _act = bub_menu.addAction(_txt)
+                if _key == "home":
+                    a_home = _act
+                else:
+                    a_fit = _act
         menu.addSeparator()
         a_quit = menu.addAction("🚪  退出")
 
@@ -10428,7 +11343,8 @@ class BallWindow(QWidget):
         elif a_rz is not None and chosen == a_rz:
             self._enter_resize_mode()
         elif a_bub is not None and chosen == a_bub:
-            self.set_bubble(not theme_state.get("bubble"))
+            # update 2026-12-05 (第111轮): 取反也用当前形态的开关
+            self.set_bubble(not self._bubble_enabled())
         elif a_pin is not None and chosen == a_pin:
             self.set_bubble_pin(not theme_state.get("bubble_pin"))
         elif a_fit is not None and chosen == a_fit:
@@ -10437,6 +11353,8 @@ class BallWindow(QWidget):
             self.set_bubble_dark(not bubble_dark())
         elif a_fol is not None and chosen == a_fol:
             self.set_bubble_follow(not theme_state.get("bubble_follow"))
+        elif a_egg is not None and chosen == a_egg:
+            self.set_bubble_egg(not theme_state.get("bubble_egg"))
         elif a_home is not None and chosen == a_home:
             self._bubble.reset_pos()
         elif chosen == a_restart:

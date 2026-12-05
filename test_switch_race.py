@@ -1150,6 +1150,208 @@ try:
           "dark" in _insp.signature(ca.paint_hand_card).parameters)
     ca.theme_state["bubble_dark"] = _dk0
 
+    # ---- 2026-12-05 (第111轮, 浅浅猫): 气泡开关按形态拆成两份 ----
+    #   她要的行为: **悬浮球默认不开 / 桌宠默认开**, 且"悬浮球→桌宠"时勾着就必须自动显示
+    #   (旧 bug: 得先关再开才出来)。这里把判定点和 _pet_apply 的责任点都钉住。
+    _b0 = ca.theme_state.get("bubble")
+    _pb0 = ca.theme_state.get("pet_bubble")
+    _pet0 = _wb2.pet
+    try:
+        check("气泡默认值: 悬浮球关 / 桌宠开",
+              (not ca.theme_state.get("bubble")) and bool(ca.theme_state.get("pet_bubble")),
+              "bubble=%r pet_bubble=%r" % (_b0, _pb0))
+        _wb2.pet = False
+        check("悬浮球形态读 bubble 键", _wb2._bubble_key() == "bubble", _wb2._bubble_key())
+        check("悬浮球形态默认不显示气泡", _wb2._bubble_enabled() is False)
+        _wb2.pet = True
+        check("桌宠形态读 pet_bubble 键",
+              _wb2._bubble_key() == "pet_bubble", _wb2._bubble_key())
+        check("桌宠形态默认显示气泡", _wb2._bubble_enabled() is True)
+        # 两份互不串味
+        ca.theme_state["bubble"] = True
+        ca.theme_state["pet_bubble"] = False
+        _wb2.pet = False
+        check("球形态的开关不受桌宠那份影响", _wb2._bubble_enabled() is True)
+        _wb2.pet = True
+        check("桌宠那份独立生效", _wb2._bubble_enabled() is False)
+        check("切形态收起用强制入口(常驻时也收得掉)",
+              hasattr(_wb2, "_bubble_hide_force"))
+        _src_pa = _insp.getsource(ca.BallWindow._pet_apply)
+        check("切回桌宠时会主动 show 气泡(第111轮 bug 修复点)",
+              "_bubble_show_now" in _src_pa and "_bubble_enabled()" in _src_pa)
+        check("切回悬浮球时按它自己的开关收起",
+              "_bubble_hide_force" in _src_pa)
+    finally:
+        _wb2.pet = _pet0
+        ca.theme_state["bubble"] = _b0
+        ca.theme_state["pet_bubble"] = _pb0
+
+    # ---- 2026-12-05 (第112轮, 浅浅猫): 随机彩蛋 = 24×24 像素画 + 每张自带配文 ----
+    #   她这轮的三条口径:
+    #     ① "文字和图还是搭配起来吧, 不然太单调了" → 一张画**必带**一句配文(不再二选一);
+    #     ② "猫猫就不好看, 形状不对细节也没有"     → 点阵 16×16 提到 **24×24**, 且要留次色细节;
+    #     ③ "左上角不需要『一句小话』这行字"        → 那枚标签整块删掉。
+    _eg0 = ca.theme_state.get("bubble_egg")
+    try:
+        check("彩蛋默认开启", bool(ca.theme_state.get("bubble_egg")) is True, repr(_eg0))
+        check("轮播间隔 = 10 分钟", ca.BUBBLE_EGG_EVERY_MS == 600000,
+              str(ca.BUBBLE_EGG_EVERY_MS))
+        check("每张停留 = 15 秒", ca.BUBBLE_EGG_DWELL_MS == 15000,
+              str(ca.BUBBLE_EGG_DWELL_MS))
+        check("彩蛋防疲劳窗口 >= 6 条", ca.BUBBLE_EGG_RECENT >= 6,
+              str(ca.BUBBLE_EGG_RECENT))
+
+        _art = ca.BUBBLE_EGG_ART
+        check("像素画 12 张", len(_art) == 12, str(len(_art)))
+        check("点阵统一 24×24(16×16 画不出五官)",
+              all(len(rows) == 24 and all(len(r) == 24 for r in rows)
+                  for rows in _art.values()),
+              str([(k, len(v), sorted({len(r) for r in v}))
+                   for k, v in _art.items() if len(v) != 24
+                   or any(len(r) != 24 for r in v)]))
+        check("点阵只用 '.' / '#' / '+' 三种符号",
+              all(set("".join(rows)) <= set(".#+") for rows in _art.values()),
+              str({k: sorted(set("".join(v)) - set(".#+")) for k, v in _art.items()
+                   if set("".join(v)) - set(".#+")}))
+        # update 2026-12-05 (第112轮 v3): 云改成纯剪影(靠台阶读凸起, 不靠换色),
+        #   所以不再要求**每张**都有次色 —— 允许个别纯剪影, 但次色细节整体不能丢。
+        check("至少 10 张画带次色细节(眼睛/鼻子/高光/旗子)",
+              sum(1 for v in _art.values() if "+" in "".join(v)) >= 10,
+              str([k for k, v in _art.items() if "+" not in "".join(v)]))
+        check("猫至少有 6 处次色细节(两眼+鼻+两条胡须)",
+              "".join(_art["cat"]).count("+") >= 6,
+              str("".join(_art["cat"]).count("+")))
+
+        def _blobs(rows):
+            """数连通块（8 邻域：像素画的斜笔画是台阶式的，四邻域会把斜拆散）。"""
+            pts = {(r, c) for r, ln in enumerate(rows)
+                   for c, ch in enumerate(ln) if ch != "."}
+            n = 0
+            while pts:
+                n += 1
+                stack = [pts.pop()]
+                while stack:
+                    y, x = stack.pop()
+                    for dy in (-1, 0, 1):
+                        for dx in (-1, 0, 1):
+                            q = (y + dy, x + dx)
+                            if q in pts:
+                                pts.discard(q)
+                                stack.append(q)
+            return n
+
+        check("睡觉那张是三个 z(三块互不相连)",
+              _blobs(_art["zzz"]) == 3, str(_blobs(_art["zzz"])))
+        check("12 张画互不相同(没有复制粘贴)",
+              len({tuple(v) for v in _art.values()}) == 12)
+        check("彩蛋里没有企鹅(她明确不要)",
+              not [k for k in _art if "penguin" in k or "企鹅" in k], str(list(_art)))
+
+        _lines = ca.BUBBLE_EGG_ART_LINES
+        check("配文库与画一一对应(不多不少)",
+              set(_lines) == set(_art), str(set(_lines) ^ set(_art)))
+        check("每张画都自带 >= 2 句配文",
+              all(len(v) >= 2 for v in _lines.values()),
+              str({k: len(v) for k, v in _lines.items() if len(v) < 2}))
+        check("配文都非空且 <= 10 字(单行放得下)",
+              all(t.strip() and len(t) <= 10
+                  for v in _lines.values() for t in v),
+              str([t for v in _lines.values() for t in v
+                   if not t.strip() or len(t) > 10]))
+
+        _bub2 = _wb2._bubble
+        _keys = [_bub2._egg_pick() for _ in range(24)]
+        check("抽卡永远是「一张画 + 一句配文」两样都有",
+              _bub2._egg_kind == "art" and bool(_bub2._egg_text),
+              "%r / %r" % (_bub2._egg_kind, _bub2._egg_text))
+        check("抽卡不连续撞同一张画(防疲劳生效)",
+              all(_keys[i] != _keys[i + 1] for i in range(len(_keys) - 1)),
+              str(_keys[:12]))
+        check("抽到的画都在点阵表里",
+              set(k[4:] for k in _keys) <= set(_art),
+              str(set(k[4:] for k in _keys) - set(_art)))
+        _pat_hit = False
+        for _ in range(30):
+            _bub2._egg_pick("pat")
+            if _bub2._egg_text in ca.BUBBLE_EGG_LINES["pat"]:
+                _pat_hit = True
+                break
+        check("摸头触发的配文走摸头池", _pat_hit, repr(_bub2._egg_text))
+
+        _g4 = _bub2._layout()
+        check("右上竖排四颗钮(常驻/跟随/明暗/彩蛋)",
+              all(kk in _g4 for kk in ("pin", "follow", "dark", "egg")),
+              str(sorted(_g4)))
+        _rr = [_g4["pin"], _g4["follow"], _g4["dark"], _g4["egg"]]
+        check("四颗钮纵向不重叠且都在纸面内",
+              all(not _rr[i].intersects(_rr[i + 1]) for i in range(3))
+              and all(_g4["paper"].contains(x) for x in _rr))
+        check("爱心钮在明暗钮底下、间距与上面几颗一致",
+              _g4["egg"].top() >= _g4["dark"].bottom()
+              and abs((_g4["egg"].top() - _g4["dark"].bottom())
+                      - (_g4["dark"].top() - _g4["follow"].bottom())) < 1.0,
+              "%.2f vs %.2f" % (_g4["egg"].top() - _g4["dark"].bottom(),
+                                _g4["dark"].top() - _g4["follow"].bottom()))
+        check("第四颗钮能被命中",
+              _bub2._hit_btn(_g4["egg"].center()) == "egg",
+              str(_bub2._hit_btn(_g4["egg"].center())))
+
+        # 关闭时必须彻底停摆, 且手动点击不会"顺手打开"
+        ca.theme_state["bubble_egg"] = False
+        check("关掉彩蛋后 _egg_enabled() 为假", _bub2._egg_enabled() is False)
+        _m0 = _bub2._mode
+        _bub2._mode = "usage"
+        check("关掉彩蛋后 _egg_show() 直接返回 False 且不切卡",
+              _bub2._egg_show() is False and _bub2._mode == "usage",
+              "%r / %r" % (_bub2._egg_show(), _bub2._mode))
+        _bub2._mode = _m0
+        _src_sync = _insp.getsource(ca.PetBubble._egg_sync_timer)
+        check("_egg_sync_timer 按「可见 + 开着」决定跑停",
+              "isVisible()" in _src_sync and "_egg_enabled()" in _src_sync)
+        _src_auto = _insp.getsource(ca.PetBubble._egg_auto_tick)
+        check("自动轮播时光标停在气泡上就跳过(别换掉她正在看的数字)",
+              "underMouse" in _src_auto)
+        _src_enter = _insp.getsource(ca.PetBubble.enterEvent)
+        check("弹出的 0.8 秒内不算「碰到」(否则彩蛋立刻被吞)",
+              "0.8" in _src_enter and "_egg_back_to_usage" in _src_enter)
+        check("_egg_mark 记下亮起时刻(给宽限用)",
+              hasattr(ca.PetBubble, "_egg_mark")
+              and "_egg_ts" in _insp.getsource(ca.PetBubble._egg_mark)
+              and "_egg_mark()" in _insp.getsource(ca.PetBubble._egg_show))
+
+        _src_paint = _insp.getsource(ca.PetBubble._paint_egg)
+        check("彩蛋卡上不再有「一句小话」标签(整张纸只画一处文字)",
+              _src_paint.count("drawText") == 1,
+              str(_src_paint.count("drawText")))
+        check("_paint_egg 同时画图与配文",
+              "_paint_pixel_art" in _src_paint and "_egg_text" in _src_paint)
+        # update 2026-12-05 (第112轮 v3, 浅浅猫): "文字太靠下了, 和我们的虚线边框紧紧贴着"
+        #   → 配文底线改成按「缝线固定内缩 + 空白」卡, 不再用 pad 推算(那种算法会压线)。
+        check("配文底线按缝线内缩 + 留白算(不再贴虚线)",
+              "stitch" in _src_paint and "gap_b" in _src_paint
+              and 'geo["pad"] * 0.5' not in _src_paint)
+        # update 2026-12-05 (第112轮 v4, 浅浅猫): "图案改成居中吧, 这样更协调一点"
+        #   ⚠️ 不能再用 left..value_right 的中心 —— 那段右边给圆钮让过位, 会偏左 6.5px。
+        check("画与配文按纸面居中(不偏向左边的数字列)",
+              "paper.center().x()" in _src_paint
+              and 'geo["value_right"]' not in _src_paint)
+        _src_art = _insp.getsource(ca.PetBubble._paint_pixel_art)
+        check("像素画关抗锯齿(否则边缘发虚)",
+              "Antialiasing, False" in _src_art
+              or "Antialiasing" in _src_art and "False" in _src_art)
+        check("像素画用整数格宽且下限 2px(再小猫也能看)",
+              "max(2" in _src_art and "int(" in _src_art)
+        check("BallWindow 有 set_bubble_egg 入口",
+              hasattr(ca.BallWindow, "set_bubble_egg"))
+        _src_st = _insp.getsource(ca.BallWindow._write_status)
+        check("ball_status 落 bubble_egg / bubble_mode / 轮播状态",
+              all(k in _src_st for k in ("bubble_egg", "bubble_mode",
+                                         "bubble_egg_rot")))
+        _src_menu = _insp.getsource(ca.BallWindow.contextMenuEvent)
+        check("右键菜单里有彩蛋开关", "随机彩蛋" in _src_menu)
+    finally:
+        ca.theme_state["bubble_egg"] = _eg0
+
     # 收尾: 停掉心跳定时器再关窗 —— 否则它会在数据目录被还原之后继续往**真实**
     #   ball_status.json 里写测试进程的 pid, 让 pet_status.py 判错。
     for _w in (_wb, _wb2):
