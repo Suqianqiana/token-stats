@@ -1202,7 +1202,8 @@ try:
               str(ca.BUBBLE_EGG_RECENT))
 
         _art = ca.BUBBLE_EGG_ART
-        check("像素画 12 张", len(_art) == 12, str(len(_art)))
+        # update 2026-12-06 (第113轮, 浅浅猫): 猫猫口吻配文 + 再补 12 张 → 24 → 36 张
+        check("像素画 36 张(三批各 12)", len(_art) == 36, str(len(_art)))
         check("点阵统一 24×24(16×16 画不出五官)",
               all(len(rows) == 24 and all(len(r) == 24 for r in rows)
                   for rows in _art.values()),
@@ -1215,8 +1216,9 @@ try:
                    if set("".join(v)) - set(".#+")}))
         # update 2026-12-05 (第112轮 v3): 云改成纯剪影(靠台阶读凸起, 不靠换色),
         #   所以不再要求**每张**都有次色 —— 允许个别纯剪影, 但次色细节整体不能丢。
-        check("至少 10 张画带次色细节(眼睛/鼻子/高光/旗子)",
-              sum(1 for v in _art.values() if "+" in "".join(v)) >= 10,
+        # update 2026-12-05 (第112轮 v5): 24 张里 22 张带次色(只有 cloud / tick 是纯剪影), 门槛提到 20。
+        check("至少 30 张画带次色细节(眼睛/鼻子/高光/糖纸/海苔)",
+              sum(1 for v in _art.values() if "+" in "".join(v)) >= 30,
               str([k for k, v in _art.items() if "+" not in "".join(v)]))
         check("猫至少有 6 处次色细节(两眼+鼻+两条胡须)",
               "".join(_art["cat"]).count("+") >= 6,
@@ -1242,8 +1244,8 @@ try:
 
         check("睡觉那张是三个 z(三块互不相连)",
               _blobs(_art["zzz"]) == 3, str(_blobs(_art["zzz"])))
-        check("12 张画互不相同(没有复制粘贴)",
-              len({tuple(v) for v in _art.values()}) == 12)
+        check("24 张画互不相同(没有复制粘贴)",
+              len({tuple(v) for v in _art.values()}) == len(_art))
         check("彩蛋里没有企鹅(她明确不要)",
               not [k for k in _art if "penguin" in k or "企鹅" in k], str(list(_art)))
 
@@ -1253,11 +1255,13 @@ try:
         check("每张画都自带 >= 2 句配文",
               all(len(v) >= 2 for v in _lines.values()),
               str({k: len(v) for k, v in _lines.items() if len(v) < 2}))
-        check("配文都非空且 <= 10 字(单行放得下)",
-              all(t.strip() and len(t) <= 10
+        # update 2026-12-06 (第113轮): 配文改猫猫口吻后上限放宽到 16 字;
+        #   「单行放得下」改由 _paint_egg 的字号自动回缩保证, 不再靠砍字数。
+        check("配文都非空且 <= 16 字(更长靠字号回缩单行放下)",
+              all(t.strip() and len(t) <= 16
                   for v in _lines.values() for t in v),
               str([t for v in _lines.values() for t in v
-                   if not t.strip() or len(t) > 10]))
+                   if not t.strip() or len(t) > 16]))
 
         _bub2 = _wb2._bubble
         _keys = [_bub2._egg_pick() for _ in range(24)]
@@ -1346,9 +1350,39 @@ try:
         _src_st = _insp.getsource(ca.BallWindow._write_status)
         check("ball_status 落 bubble_egg / bubble_mode / 轮播状态",
               all(k in _src_st for k in ("bubble_egg", "bubble_mode",
-                                         "bubble_egg_rot")))
+                                         "bubble_egg_rot", "bubble_egg_hold")))
         _src_menu = _insp.getsource(ca.BallWindow.contextMenuEvent)
         check("右键菜单里有彩蛋开关", "随机彩蛋" in _src_menu)
+        check("右键菜单里有彩蛋常驻入口", "彩蛋常驻" in _src_menu)
+
+        # ---- update 2026-12-06 (第113轮, 浅浅猫「双击后彩蛋常驻, 再双击变回默认」) ----
+        ca.theme_state["bubble_egg"] = True
+        ca.theme_state["bubble_egg_hold"] = False
+        check("彩蛋常驻默认关", _bub2._egg_hold() is False)
+        _wb2.set_bubble_egg_hold(True)
+        check("双击 → 常驻开启并落盘", ca.theme_state.get("bubble_egg_hold") is True)
+        check("常驻开启后立即切到彩蛋卡", _bub2._mode == "egg")
+        check("常驻时不停留计时(不会 15 秒自己回用量)",
+              not _bub2._egg_back.isActive())
+        check("常驻时轮播间隔 = 5 分钟", _bub2._egg_rot_ms() == 5 * 60 * 1000,
+              str(_bub2._egg_rot_ms()))
+        _bub2._egg_ts = 0.0          # 越过 0.8 秒宽限
+        _bub2.enterEvent(None)
+        check("常驻时鼠标碰到也不回用量", _bub2._mode == "egg")
+        _src_at113 = _insp.getsource(ca.PetBubble._egg_auto_tick)
+        check("常驻时轮播在彩蛋态也照换", "_egg_hold" in _src_at113)
+        check("单击走延迟定时器(给双击让路)",
+              hasattr(_bub2, "_egg_click_t") and _bub2._egg_click_t.isSingleShot())
+        from PySide6.QtGui import QMouseEvent as _QME113
+        _pos113 = _bub2._layout()["egg"].center()
+        _ev113 = _QME113(QEvent.Type.MouseButtonDblClick, _pos113,
+                         Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+        _bub2.mouseDoubleClickEvent(_ev113)
+        check("再双击 → 关常驻且立刻回用量卡",
+              ca.theme_state.get("bubble_egg_hold") is False
+              and _bub2._mode == "usage",
+              "%r / %r" % (ca.theme_state.get("bubble_egg_hold"), _bub2._mode))
+        ca.theme_state["bubble_egg_hold"] = False
     finally:
         ca.theme_state["bubble_egg"] = _eg0
 
